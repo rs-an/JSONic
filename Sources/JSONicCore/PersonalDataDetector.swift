@@ -78,8 +78,15 @@ final class PersonalDataDetector {
 func cancellableMatches(_ regex: NSRegularExpression, in text: String, range: NSRange, token: Cancellation) throws -> [NSTextCheckingResult] {
     try token.check()
     var result: [NSTextCheckingResult] = []
+    var progressEvents = 0
     regex.enumerateMatches(in: text, options: [.reportProgress], range: range) { match, _, stop in
-        if token.isCancelled { stop.pointee = true; return }
+        // ICU can report search progress for each candidate position. Poll in
+        // batches so concurrent rules do not contend on the cancellation lock.
+        progressEvents += 1
+        if progressEvents == 256 {
+            progressEvents = 0
+            if token.isCancelled { stop.pointee = true; return }
+        }
         if let match { result.append(match) }
     }
     try token.check()
