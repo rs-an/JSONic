@@ -99,6 +99,11 @@ final class CoreTests {
         for i in 1...205 { rows.append([String(i), i == 103 ? "Скрытый JSON \"needle\": \"100%_ABC\"" : "обычный текст \(i)"]) }
         let store = try fixture(rows)
         let first = try store.page(spec: SearchSpec(), token: Cancellation()); XCTAssertEqual(first.rows.count, 100)
+        XCTAssertTrue(!first.exhausted)
+        let exact = try store.page(spec: SearchSpec(), after: 105, token: Cancellation())
+        XCTAssertTrue(exact.exhausted)
+        let filtered = try store.page(spec: SearchSpec(text: "needle"), limit: 1, token: Cancellation())
+        XCTAssertTrue(filtered.exhausted)
         let second = try store.page(spec: SearchSpec(), after: first.cursor, token: Cancellation()); XCTAssertEqual(second.rows.first?.id, 101)
         for query in ["СКРЫТЫЙ", "needle", "100%_", "\"needle\"", "ABC", "BC"] {
             XCTAssertEqual(try store.page(spec: SearchSpec(text: query), token: Cancellation()).rows.map(\.id), [103], query)

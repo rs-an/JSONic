@@ -242,9 +242,9 @@ public final class CSVStore: @unchecked Sendable {
         db.interruptible(token)
         let q = try candidateQuery(db, spec: spec, after: after)
         let h = try FileHandle(forReadingFrom: source); defer { try? h.close() }
-        var rows = [RowPreview](), cursor = after
+        var rows = [RowPreview]()
         while try q.step() {
-            try token.check(); cursor = q.int(0)
+            try token.check()
             let matched: RowPreview? = try autoreleasepool {
                 if try spec.text.isEmpty || spec.matches(fields(q, handle: h)) {
                     let preview: [String]
@@ -258,17 +258,21 @@ public final class CSVStore: @unchecked Sendable {
                             return value + (truncated ? "…" : "")
                         }
                     } else { preview = try JSONDecoder().decode([String].self, from: Data(q.string(3).utf8)) }
-                    return RowPreview(id: cursor, values: preview)
+                    return RowPreview(id: q.int(0), values: preview)
                 }
                 return nil
             }
             if let matched {
+                // Only a further matching row proves that another page exists.
+                if rows.count == limit, let last = rows.last {
+                    try validate()
+                    return SearchPage(rows: rows, cursor: last.id, exhausted: false)
+                }
                 rows.append(matched)
-                if rows.count == limit { return SearchPage(rows: rows, cursor: cursor, exhausted: false) }
             }
         }
         try validate()
-        return SearchPage(rows: rows, cursor: cursor, exhausted: true)
+        return SearchPage(rows: rows, cursor: rows.last?.id ?? after, exhausted: true)
     }
     public func visit(spec: SearchSpec = SearchSpec(), token: Cancellation, body: (Int64, [String]) throws -> Void) throws {
         try validate()
