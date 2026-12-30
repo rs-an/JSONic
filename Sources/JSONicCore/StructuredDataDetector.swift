@@ -59,12 +59,14 @@ struct StructuredDataDetector {
     ]
     static func matches(_ input: String, enabled: Set<MaskKind>, token: Cancellation) throws -> [StructuredHit] {
         let ns = input as NSString, range = NSRange(location: 0, length: (input as NSString).length)
-        var result: [StructuredHit] = []
-        for rule in rules where enabled.contains(rule.kind) {
+        let active = rules.filter { enabled.contains($0.kind) }
+        func scan(_ rule: Rule) throws -> [StructuredHit] {
+            try token.check()
+            var result: [StructuredHit] = []
             // Cheap gates avoid regex work for the many short JSON scalar values.
-            if rule.kind == .email && !input.contains("@") { continue }
-            if rule.kind == .ip && !input.contains(".") && !input.contains(":") { continue }
-            if [.inn, .snils, .passport, .address].contains(rule.kind) && !input.contains(where: { $0.isASCII && $0.isNumber }) { continue }
+            if rule.kind == .email && !input.contains("@") { return [] }
+            if rule.kind == .ip && !input.contains(".") && !input.contains(":") { return [] }
+            if [.inn, .snils, .passport, .address].contains(rule.kind) && !input.contains(where: { $0.isASCII && $0.isNumber }) { return [] }
             for match in try cancellableMatches(rule.regex, in: input, range: range, token: token) {
                 try token.check()
                 if rule.kind == .passport {
@@ -97,8 +99,23 @@ struct StructuredDataDetector {
                 if rule.kind == .ip && canonicalIP(value) == nil { continue }
                 result.append(StructuredHit(range: capture, kind: rule.kind, reason: reason))
             }
+            return result
         }
-        return result
+
+        guard range.length >= 16_384, active.count > 1 else {
+            return try active.flatMap(scan)
+        }
+        // Resolve overlaps later in rule order, regardless of worker completion order.
+        let lock = NSLock()
+        var batches = Array(repeating: Result<[StructuredHit], Error>.success([]), count: active.count)
+        DispatchQueue.concurrentPerform(iterations: active.count) { i in
+            let hits = Result { try scan(active[i]) }
+            lock.lock()
+            batches[i] = hits
+            lock.unlock()
+        }
+        try token.check()
+        return try batches.flatMap { try $0.get() }
     }
     private static func isEmailDomain(_ value: String) -> Bool {
         guard let at = value.lastIndex(of: "@") else { return false }
