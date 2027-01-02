@@ -23,9 +23,12 @@ public struct CSVFormat: Codable, Equatable {
     public init(delimiter: UInt8 = 44, encoding: CSVEncoding = .utf8) { self.delimiter = delimiter; self.encoding = encoding }
     public static func detect(_ url: URL) throws -> CSVFormat {
         let h = try FileHandle(forReadingFrom: url); defer { try? h.close() }
-        let data = try h.read(upToCount: 262144) ?? Data()
-        // A sample can end inside a UTF-8 character.
-        let utf = (0...min(3, data.count)).contains { String(data: data.dropLast($0), encoding: .utf8) != nil }
+        let sampleSize = 262144
+        let data = try h.read(upToCount: sampleSize + 1) ?? Data()
+        // Only a truncated sample can end partway through a UTF-8 character.
+        let sample = data.prefix(sampleSize)
+        let maxTrim = data.count > sampleSize ? 3 : 0
+        let utf = (0...maxTrim).contains { String(data: sample.dropLast($0), encoding: .utf8) != nil }
         let encoding: CSVEncoding = utf ? .utf8 : .cp1251
         var best: UInt8 = 44, score = -1
         for delimiter: UInt8 in [44, 59, 9] {
